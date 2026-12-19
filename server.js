@@ -31,6 +31,46 @@ const supabase = createClient(
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+let imageTableReady = null;
+function ensureImageTable() {
+  if (!imageTableReady) {
+    imageTableReady = pool.query(`
+      CREATE TABLE IF NOT EXISTS product_images (
+        id SERIAL PRIMARY KEY,
+        mime_type TEXT NOT NULL,
+        data BYTEA NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      ALTER TABLE product_images ENABLE ROW LEVEL SECURITY;
+    `).catch(err => {
+      imageTableReady = null;
+      throw err;
+    });
+  }
+  return imageTableReady;
+}
+ensureImageTable().catch(err => console.error('Image table init:', err.message));
+
+// Phục vụ ảnh sản phẩm đã tải lên
+app.get('/api/images/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0 || id > 2147483647) {
+    return res.status(404).end();
+  }
+  try {
+    await ensureImageTable();
+    const r = await pool.query('SELECT mime_type, data FROM product_images WHERE id = $1', [id]);
+    if (r.rows.length === 0) return res.status(404).end();
+    res.set('Content-Type', r.rows[0].mime_type);
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.send(r.rows[0].data);
+  } catch (err) {
+    console.error(err);
+    res.status(500).end();
+  }
+});
+
 app.get('/api/health', async (req, res) => {
   try {
     await pool.query('SELECT 1');
@@ -685,6 +725,246 @@ app.get('/api/admin/low-stock', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Lỗi máy chủ' });
+  }
+});
+
+/* ----- Quản lý sản phẩm & ảnh (admin) ----- */
+
+function detectImageMime(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  const head6 = buf.subarray(0, 6).toString('ascii');
+  if (head6 === 'GIF87a' || head6 === 'GIF89a') return 'image/gif';
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  return null;
+}
+
+function isSafeImageUrl(url) {
+  return typeof url === 'string' && url.length <= 500 && (/^https?:\/\/\S+$/i.test(url) || /^\/api\/images\/\d+$/.test(url));
+}
+
+function slugify(text) {
+  const s = String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return s || 'san-pham';
+}
+
+function parseIntInRange(val, min, max) {
+  if (typeof val !== 'number' && (typeof val !== 'string' || val.trim() === '')) return null;
+  const n = Number(val);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+async function resolveCategoryId(raw) {
+  if (raw === undefined) return { provided: false };
+  if (raw === null || raw === '') return { provided: true, value: null };
+  const id = parseIntInRange(raw, 1, 2147483647);
+  if (id === null) return { error: 'Danh mục không hợp lệ' };
+  const r = await pool.query('SELECT 1 FROM categories WHERE id = $1', [id]);
+  if (r.rows.length === 0) return { error: 'Danh mục không tồn tại' };
+  return { provided: true, value: id };
+}
+
+// Tải lên ảnh sản phẩm (lưu vào PostgreSQL)
+app.post(
+  '/api/admin/images',
+  express.raw({ type: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], limit: '5mb' }),
+  async (req, res) => {
+    const mime = detectImageMime(req.body);
+    if (!mime) {
+      return res.status(400).json({ error: 'Vui lòng chọn file ảnh hợp lệ (JPG, PNG, WebP, GIF, tối đa 5MB)' });
+    }
+    try {
+      await ensureImageTable();
+      const r = await pool.query(
+        'INSERT INTO product_images (mime_type, data) VALUES ($1, $2) RETURNING id',
+        [mime, req.body]
+      );
+      res.status(201).json({ url: '/api/images/' + r.rows[0].id });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Không lưu được ảnh. Vui lòng thử lại.' });
+    }
+  }
+);
+
+app.use('/api/admin/images', (err, req, res, next) => {
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Ảnh vượt quá giới hạn 5MB' });
+  }
+  next(err);
+});
+
+// Danh sách sản phẩm cho trang quản trị
+app.get('/api/admin/products', async (req, res) => {
+  const { page, limit } = pageParams(req);
+  const q = String(req.query.q || '').trim().slice(0, 100);
+  const params = [];
+  let whereSql = '';
+  if (q) {
+    params.push(likePattern(q));
+    whereSql = `WHERE (p.name ILIKE $1 OR p.slug ILIKE $1 OR p.description ILIKE $1)`;
+  }
+
+  try {
+    const count = await pool.query(`SELECT COUNT(*)::int AS n FROM products p ${whereSql}`, params);
+    const rows = await pool.query(
+      `SELECT p.id, p.category_id, c.name AS category, p.name, p.slug,
+              p.description, p.price, p.stock, p.image_url, p.is_active, p.created_at
+       FROM products p
+       LEFT JOIN categories c ON c.id = p.category_id
+       ${whereSql}
+       ORDER BY p.id DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, limit, (page - 1) * limit]
+    );
+    const total = count.rows[0].n;
+    res.json({ items: rows.rows, total, page, pages: Math.max(1, Math.ceil(total / limit)) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Lỗi máy chủ' });
+  }
+});
+
+// Thêm sản phẩm mới
+app.post('/api/admin/products', async (req, res) => {
+  const body = req.body || {};
+  const name = String(body.name || '').trim();
+  const description = String(body.description || '').trim();
+  const imageUrl = typeof body.image_url === 'string' ? body.image_url.trim() : '';
+  const price = parseIntInRange(body.price, 0, 2000000000);
+  const stockRaw = body.stock === undefined || body.stock === '' ? 0 : body.stock;
+  const stock = parseIntInRange(stockRaw, 0, 999999);
+  const isActive = body.is_active === undefined ? true : Boolean(body.is_active);
+
+  if (name.length < 2 || name.length > 150) {
+    return res.status(400).json({ error: 'Tên sản phẩm phải từ 2 đến 150 ký tự', field: 'name' });
+  }
+  if (!isSafeImageUrl(imageUrl)) {
+    return res.status(400).json({ error: 'Vui lòng tải lên ảnh sản phẩm', field: 'image_url' });
+  }
+  if (price === null) {
+    return res.status(400).json({ error: 'Giá sản phẩm phải là số nguyên không âm', field: 'price' });
+  }
+  if (stock === null) {
+    return res.status(400).json({ error: 'Số lượng tồn kho phải là số nguyên không âm', field: 'stock' });
+  }
+  if (description.length < 1 || description.length > 5000) {
+    return res.status(400).json({ error: 'Vui lòng nhập mô tả sản phẩm (tối đa 5000 ký tự)', field: 'description' });
+  }
+
+  try {
+    const cat = await resolveCategoryId(body.category_id);
+    if (cat.error) return res.status(400).json({ error: cat.error, field: 'category_id' });
+
+    const baseSlug = slugify(name);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const slug = attempt === 0 ? baseSlug : `${baseSlug}-${crypto.randomBytes(2).toString('hex')}`;
+      try {
+        const r = await pool.query(
+          `INSERT INTO products (category_id, name, slug, description, price, stock, image_url, is_active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           RETURNING id, category_id, name, slug, description, price, stock, image_url, is_active, created_at`,
+          [cat.provided ? cat.value : null, name, slug, description, price, stock, imageUrl, isActive]
+        );
+        return res.status(201).json(r.rows[0]);
+      } catch (err) {
+        if (err.code === '23505' && attempt < 3) continue;
+        throw err;
+      }
+    }
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Không tạo được sản phẩm. Vui lòng thử lại.' });
+  }
+});
+
+// Cập nhật thông tin / viết lại mô tả sản phẩm
+app.patch('/api/admin/products/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0 || id > 2147483647) {
+    return res.status(400).json({ error: 'Mã sản phẩm không hợp lệ' });
+  }
+
+  const body = req.body || {};
+  const sets = [];
+  const params = [];
+  const addField = (col, val) => {
+    params.push(val);
+    sets.push(`${col} = $${params.length}`);
+  };
+
+  if (body.name !== undefined) {
+    const name = String(body.name || '').trim();
+    if (name.length < 2 || name.length > 150) {
+      return res.status(400).json({ error: 'Tên sản phẩm phải từ 2 đến 150 ký tự', field: 'name' });
+    }
+    addField('name', name);
+  }
+  if (body.description !== undefined) {
+    const description = String(body.description || '').trim();
+    if (description.length < 1 || description.length > 5000) {
+      return res.status(400).json({ error: 'Vui lòng nhập mô tả sản phẩm (tối đa 5000 ký tự)', field: 'description' });
+    }
+    addField('description', description);
+  }
+  if (body.price !== undefined) {
+    const price = parseIntInRange(body.price, 0, 2000000000);
+    if (price === null) {
+      return res.status(400).json({ error: 'Giá sản phẩm phải là số nguyên không âm', field: 'price' });
+    }
+    addField('price', price);
+  }
+  if (body.stock !== undefined) {
+    const stock = parseIntInRange(body.stock, 0, 999999);
+    if (stock === null) {
+      return res.status(400).json({ error: 'Số lượng tồn kho phải là số nguyên không âm', field: 'stock' });
+    }
+    addField('stock', stock);
+  }
+  if (body.image_url !== undefined) {
+    const imageUrl = typeof body.image_url === 'string' ? body.image_url.trim() : '';
+    if (!isSafeImageUrl(imageUrl)) {
+      return res.status(400).json({ error: 'Ảnh sản phẩm không hợp lệ', field: 'image_url' });
+    }
+    addField('image_url', imageUrl);
+  }
+  if (body.is_active !== undefined) {
+    if (typeof body.is_active !== 'boolean') {
+      return res.status(400).json({ error: 'Trạng thái bán không hợp lệ' });
+    }
+    addField('is_active', body.is_active);
+  }
+
+  try {
+    const cat = await resolveCategoryId(body.category_id);
+    if (cat.error) return res.status(400).json({ error: cat.error, field: 'category_id' });
+    if (cat.provided) addField('category_id', cat.value);
+
+    if (sets.length === 0) {
+      return res.status(400).json({ error: 'Không có thông tin nào để cập nhật' });
+    }
+
+    params.push(id);
+    const r = await pool.query(
+      `UPDATE products SET ${sets.join(', ')} WHERE id = $${params.length}
+       RETURNING id, category_id, name, slug, description, price, stock, image_url, is_active, created_at`,
+      params
+    );
+    if (r.rows.length === 0) {
+      return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
+    }
+    res.json(r.rows[0]);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Không cập nhật được sản phẩm. Vui lòng thử lại.' });
   }
 });
 

@@ -7,9 +7,9 @@ function colorFor(text) {
   return COLORS[h % COLORS.length];
 }
 
-// Chỉ nhận đường dẫn ảnh bắt đầu bằng http:// hoặc https://
+// Chỉ nhận đường dẫn ảnh bắt đầu bằng http://, https:// hoặc ảnh tải lên (/api/images/:id)
 function isSafeUrl(url) {
-  return typeof url === 'string' && /^https?:\/\//i.test(url);
+  return typeof url === 'string' && (/^https?:\/\//i.test(url) || /^\/api\/images\/\d+$/.test(url));
 }
 
 function productUrl(p) {

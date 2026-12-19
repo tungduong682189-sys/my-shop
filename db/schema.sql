@@ -69,3 +69,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS orders_code_idx ON orders (code);
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS email TEXT;
 CREATE INDEX IF NOT EXISTS orders_status_idx ON orders (status, id DESC);
+
+-- Ảnh sản phẩm tải lên từ trang quản trị
+CREATE TABLE IF NOT EXISTS product_images (
+  id SERIAL PRIMARY KEY,
+  mime_type TEXT NOT NULL,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE product_images ENABLE ROW LEVEL SECURITY;
