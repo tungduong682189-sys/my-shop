@@ -126,48 +126,53 @@ async function openLowStock() {
 
 async function renderOverview() {
   bodyEl.textContent = 'Đang tải...';
-  const res = await api('/api/admin/stats');
-  if (!res.ok) { bodyEl.textContent = 'Không tải được số liệu.'; return; }
-  const s = await res.json();
-  const b = s.byStatus;
+  try {
+    const res = await api('/api/admin/stats');
+    if (!res.ok) { bodyEl.textContent = 'Không tải được số liệu.'; return; }
+    const s = await res.json();
+    const b = s.byStatus;
 
-  const goOrders = (status) => () => {
-    state.status = status;
-    state.ordersQ = '';
-    state.ordersPage = 1;
-    setTab('orders');
-  };
+    const goOrders = (status) => () => {
+      state.status = status;
+      state.ordersQ = '';
+      state.ordersPage = 1;
+      setTab('orders');
+    };
 
-  const revenue = b.new.sum + b.confirmed.sum + b.shipping.sum + b.done.sum;
-  const cards = [
-    { label: 'Đơn chờ xác nhận', value: b.new.count, alert: b.new.count > 0, action: goOrders('new') },
-    { label: 'Đã xác nhận', value: b.confirmed.count, action: goOrders('confirmed') },
-    { label: 'Đang giao', value: b.shipping.count, action: goOrders('shipping') },
-    { label: 'Hoàn tất', value: b.done.count, action: goOrders('done') },
-    { label: 'Đã hủy', value: b.cancelled.count, action: goOrders('cancelled') },
-    { label: 'Doanh thu (không tính đơn hủy)', value: money.format(revenue), action: goOrders('') },
-    {
-      label: 'Khách hàng',
-      value: s.customers,
-      action: () => { state.custQ = ''; state.custPage = 1; setTab('customers'); }
-    },
-    { label: 'Sản phẩm sắp hết (≤ 5)', value: s.lowStock, alert: s.lowStock > 0, action: openLowStock }
-  ];
+    const revenue = b.new.sum + b.confirmed.sum + b.shipping.sum + b.done.sum;
+    const cards = [
+      { label: 'Đơn chờ xác nhận', value: b.new.count, alert: b.new.count > 0, action: goOrders('new') },
+      { label: 'Đã xác nhận', value: b.confirmed.count, action: goOrders('confirmed') },
+      { label: 'Đang giao', value: b.shipping.count, action: goOrders('shipping') },
+      { label: 'Hoàn tất', value: b.done.count, action: goOrders('done') },
+      { label: 'Đã hủy', value: b.cancelled.count, action: goOrders('cancelled') },
+      { label: 'Doanh thu (không tính đơn hủy)', value: money.format(revenue), action: goOrders('') },
+      {
+        label: 'Khách hàng',
+        value: s.customers,
+        action: () => { state.custQ = ''; state.custPage = 1; setTab('customers'); }
+      },
+      { label: 'Sản phẩm sắp hết (≤ 5)', value: s.lowStock, alert: s.lowStock > 0, action: openLowStock }
+    ];
 
-  bodyEl.innerHTML = '';
-  const grid = el('div', 'stat-grid');
-  cards.forEach(c => {
-    const card = el('button', 'stat' + (c.alert ? ' alert' : ''));
-    card.type = 'button';
-    card.append(
-      el('div', 'stat-value', String(c.value)),
-      el('div', 'stat-label', c.label),
-      el('div', 'stat-hint', 'Xem chi tiết →')
-    );
-    card.addEventListener('click', c.action);
-    grid.appendChild(card);
-  });
-  bodyEl.appendChild(grid);
+    bodyEl.innerHTML = '';
+    const grid = el('div', 'stat-grid');
+    cards.forEach(c => {
+      const card = el('button', 'stat' + (c.alert ? ' alert' : ''));
+      card.type = 'button';
+      card.append(
+        el('div', 'stat-value', String(c.value)),
+        el('div', 'stat-label', c.label),
+        el('div', 'stat-hint', 'Xem chi tiết →')
+      );
+      card.addEventListener('click', c.action);
+      grid.appendChild(card);
+    });
+    bodyEl.appendChild(grid);
+  } catch (err) {
+    console.error(err);
+    bodyEl.textContent = 'Không tải được số liệu.';
+  }
 }
 
 /* ===== Đơn hàng ===== */
@@ -196,30 +201,35 @@ function renderOrders() {
 
   async function load() {
     area.textContent = 'Đang tải...';
-    const p = new URLSearchParams({ page: state.ordersPage });
-    if (state.status) p.set('status', state.status);
-    if (state.ordersQ) p.set('q', state.ordersQ);
-    const res = await api('/api/admin/orders?' + p);
-    if (!res.ok) { area.textContent = 'Không tải được đơn hàng.'; return; }
-    const data = await res.json();
+    try {
+      const p = new URLSearchParams({ page: state.ordersPage });
+      if (state.status) p.set('status', state.status);
+      if (state.ordersQ) p.set('q', state.ordersQ);
+      const res = await api('/api/admin/orders?' + p);
+      if (!res.ok) { area.textContent = 'Không tải được đơn hàng.'; return; }
+      const data = await res.json();
 
-    area.innerHTML = '';
-    if (data.items.length === 0) {
-      area.appendChild(el('p', 'note', 'Không có đơn hàng nào.'));
-      return;
+      area.innerHTML = '';
+      if (data.items.length === 0) {
+        area.appendChild(el('p', 'note', 'Không có đơn hàng nào.'));
+        return;
+      }
+      const rows = data.items.map(o => {
+        const btn = el('button', 'secondary-btn small', 'Xem');
+        btn.type = 'button';
+        btn.addEventListener('click', () => openDetail(o.id));
+        return [
+          o.code, fmtDate(o.created_at), o.customer_name, o.phone,
+          money.format(o.total), statusPill(o.status),
+          o.has_account ? 'Có' : 'Khách', btn
+        ];
+      });
+      area.appendChild(table(['Mã đơn', 'Ngày đặt', 'Khách', 'Điện thoại', 'Tổng tiền', 'Trạng thái', 'Tài khoản', ''], rows));
+      area.appendChild(pager(data.page, data.pages, data.total, n => { state.ordersPage = n; load(); }));
+    } catch (err) {
+      console.error(err);
+      area.textContent = 'Không tải được đơn hàng.';
     }
-    const rows = data.items.map(o => {
-      const btn = el('button', 'secondary-btn small', 'Xem');
-      btn.type = 'button';
-      btn.addEventListener('click', () => openDetail(o.id));
-      return [
-        o.code, fmtDate(o.created_at), o.customer_name, o.phone,
-        money.format(o.total), statusPill(o.status),
-        o.has_account ? 'Có' : 'Khách', btn
-      ];
-    });
-    area.appendChild(table(['Mã đơn', 'Ngày đặt', 'Khách', 'Điện thoại', 'Tổng tiền', 'Trạng thái', 'Tài khoản', ''], rows));
-    area.appendChild(pager(data.page, data.pages, data.total, n => { state.ordersPage = n; load(); }));
   }
 
   sel.addEventListener('change', () => { state.status = sel.value; state.ordersPage = 1; load(); });
@@ -333,33 +343,38 @@ function renderCustomers() {
 
   async function load() {
     area.textContent = 'Đang tải...';
-    const p = new URLSearchParams({ page: state.custPage });
-    if (state.custQ) p.set('q', state.custQ);
-    const res = await api('/api/admin/customers?' + p);
-    if (!res.ok) { area.textContent = 'Không tải được danh sách khách hàng.'; return; }
-    const data = await res.json();
+    try {
+      const p = new URLSearchParams({ page: state.custPage });
+      if (state.custQ) p.set('q', state.custQ);
+      const res = await api('/api/admin/customers?' + p);
+      if (!res.ok) { area.textContent = 'Không tải được danh sách khách hàng.'; return; }
+      const data = await res.json();
 
-    area.innerHTML = '';
-    if (data.items.length === 0) {
-      area.appendChild(el('p', 'note', 'Chưa có khách hàng nào.'));
-      return;
-    }
-    const rows = data.items.map(c => {
-      const btn = el('button', 'secondary-btn small', 'Xem đơn');
-      btn.type = 'button';
-      btn.addEventListener('click', () => {
-        state.ordersQ = c.phone;
-        state.status = '';
-        state.ordersPage = 1;
-        setTab('orders');
+      area.innerHTML = '';
+      if (data.items.length === 0) {
+        area.appendChild(el('p', 'note', 'Chưa có khách hàng nào.'));
+        return;
+      }
+      const rows = data.items.map(c => {
+        const btn = el('button', 'secondary-btn small', 'Xem đơn');
+        btn.type = 'button';
+        btn.addEventListener('click', () => {
+          state.ordersQ = c.phone;
+          state.status = '';
+          state.ordersPage = 1;
+          setTab('orders');
+        });
+        return [
+          c.name, c.phone, c.email || '', c.has_account ? 'Có' : 'Khách',
+          c.orders, money.format(c.spent), fmtDate(c.last_order), btn
+        ];
       });
-      return [
-        c.name, c.phone, c.email || '', c.has_account ? 'Có' : 'Khách',
-        c.orders, money.format(c.spent), fmtDate(c.last_order), btn
-      ];
-    });
-    area.appendChild(table(['Tên', 'Điện thoại', 'Email', 'Tài khoản', 'Số đơn', 'Đã chi', 'Đơn gần nhất', ''], rows));
-    area.appendChild(pager(data.page, data.pages, data.total, n => { state.custPage = n; load(); }));
+      area.appendChild(table(['Tên', 'Điện thoại', 'Email', 'Tài khoản', 'Số đơn', 'Đã chi', 'Đơn gần nhất', ''], rows));
+      area.appendChild(pager(data.page, data.pages, data.total, n => { state.custPage = n; load(); }));
+    } catch (err) {
+      console.error(err);
+      area.textContent = 'Không tải được danh sách khách hàng.';
+    }
   }
 
   search.addEventListener('input', debounce(() => {

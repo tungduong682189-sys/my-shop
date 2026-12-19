@@ -56,7 +56,7 @@ app.get('/api/categories', async (req, res) => {
 
 // Danh sách sản phẩm: lọc, tìm kiếm, sắp xếp, phân trang
 app.get('/api/products', async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const page = Math.min(100000, Math.max(1, parseInt(req.query.page, 10) || 1));
   const limit = Math.min(48, Math.max(1, parseInt(req.query.limit, 10) || 12));
   const q = String(req.query.q || '').trim().slice(0, 100);
   const category = String(req.query.category || '').trim().slice(0, 100);
@@ -293,7 +293,10 @@ app.post('/api/orders', async (req, res) => {
     }
 
     // Nếu tổng tiền khách đang thấy khác tổng thật thì báo lại, không tự đặt
-    const expected = Number(body.expected_total);
+    const rawExpected = body.expected_total;
+    const expected = (typeof rawExpected === 'number' || (typeof rawExpected === 'string' && rawExpected.trim() !== ''))
+      ? Number(rawExpected)
+      : NaN;
     if (Number.isInteger(expected) && expected !== total) {
       await client.query('ROLLBACK');
       return res.status(409).json({
@@ -460,7 +463,7 @@ function likePattern(q) {
 
 function pageParams(req) {
   return {
-    page: Math.max(1, parseInt(req.query.page, 10) || 1),
+    page: Math.min(100000, Math.max(1, parseInt(req.query.page, 10) || 1)),
     limit: 20
   };
 }
@@ -690,27 +693,11 @@ app.get('/quan-tri', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
 
-app.listen(PORT, () => {
-  console.log(`Cửa hàng chạy tại http://localhost:${PORT}`);
-});
-
 // Kiểm tra giỏ hàng: lấy giá và tồn kho thật từ database, không tin dữ liệu từ trình duyệt
 app.post('/api/cart/validate', async (req, res) => {
-  const raw = Array.isArray(req.body.items) ? req.body.items.slice(0, 50) : [];
-
-  // Chuẩn hóa: chỉ nhận mã và số lượng hợp lệ, gộp các dòng trùng mã
-  const wantedMap = new Map();
-  for (const it of raw) {
-    const id = Number(it && it.id);
-    const quantity = Number(it && it.quantity);
-    if (!Number.isInteger(id) || id <= 0 || id > 2147483647) continue;
-    if (!Number.isInteger(quantity) || quantity <= 0) continue;
-    wantedMap.set(id, Math.min(99, (wantedMap.get(id) || 0) + quantity));
-  }
+  const wantedMap = cartMap((req.body || {}).items);
   if (wantedMap.size === 0) return res.json({ items: [], total: 0 });
 
-  const user = await userFromRequest(req);
-  const userId = user ? user.id : null;
   const ids = [...wantedMap.keys()];
   try {
     const result = await pool.query(
@@ -751,4 +738,8 @@ app.post('/api/cart/validate', async (req, res) => {
 // Trang giỏ hàng
 app.get('/gio-hang', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'cart.html'));
+});
+
+app.listen(PORT, () => {
+  console.log(`Cửa hàng chạy tại http://localhost:${PORT}`);
 });

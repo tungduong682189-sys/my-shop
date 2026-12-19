@@ -13,6 +13,7 @@
       <form action="/" method="get" class="search-form">
         <input id="search" name="q" type="search" placeholder="Tìm sản phẩm..." maxlength="100" aria-label="Tìm sản phẩm">
       </form>
+      <a class="cart-link" id="account-link" href="/dang-nhap">Đăng nhập</a>
       <a class="cart-link" href="/gio-hang" aria-label="Giỏ hàng">Giỏ hàng <span id="cart-count" class="cart-count" hidden>0</span></a>
     </div>
   </header>
@@ -37,9 +38,10 @@
   </main>
 
   <footer class="site-footer">
-    <div class="wrap">© Cửa hàng nhà đẹp</div>
+    <div class="wrap">© Cửa hàng Đặng Thới</div>
   </footer>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="/common.js"></script>
   <script src="/product.js"></script>
 </body>

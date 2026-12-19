@@ -189,7 +189,7 @@ function showNotFound() {
   detailEl.hidden = true;
   relatedWrap.hidden = true;
   notFoundEl.hidden = false;
-  document.title = 'Không tìm thấy sản phẩm | Cửa hàng nhà đẹp';
+  document.title = 'Không tìm thấy sản phẩm | Cửa hàng Đặng Thới';
 }
 
 async function init() {
@@ -208,7 +208,7 @@ async function init() {
     if (!res.ok) throw new Error('Lỗi tải sản phẩm');
     const { product, related } = await res.json();
 
-    document.title = product.name + ' | Cửa hàng nhà đẹp';
+    document.title = product.name + ' | Cửa hàng Đặng Thới';
     renderCrumbs(product);
     renderDetail(product);
     renderRelated(related);

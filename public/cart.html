@@ -3,16 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Giỏ hàng | Cửa hàng nhà đẹp</title>
+  <title>Giỏ hàng | Cửa hàng Đặng Thới</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header class="site-header">
     <div class="wrap header-row">
-      <a class="brand" href="/">Cửa hàng nhà đẹp</a>
+      <a class="brand" href="/">Cửa hàng Đặng Thới</a>
       <form action="/" method="get" class="search-form">
         <input id="search" name="q" type="search" placeholder="Tìm sản phẩm..." maxlength="100" aria-label="Tìm sản phẩm">
       </form>
+      <a class="cart-link" id="account-link" href="/dang-nhap">Đăng nhập</a>
       <a class="cart-link" href="/gio-hang" aria-label="Giỏ hàng">Giỏ hàng <span id="cart-count" class="cart-count" hidden>0</span></a>
     </div>
   </header>
@@ -47,6 +48,7 @@
     <div class="wrap">© Cửa hàng Đặng Thới</div>
   </footer>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="/common.js"></script>
   <script src="/cart.js"></script>
 </body>

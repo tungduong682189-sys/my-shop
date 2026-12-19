@@ -107,15 +107,16 @@ function cartCount() {
 
 // Trả về số đã thêm được và việc có bị chặn bởi tồn kho hay không
 function addToCart(id, qty, stock) {
-  const cart = loadCart();
-  const max = Math.min(99, stock);
+  let cart = loadCart();
+  const max = Math.min(99, Math.max(0, stock));
   const current = cart.find(i => i.id === id);
   const have = current ? current.quantity : 0;
   const next = Math.min(max, have + qty);
-  const added = next - have;
+  const added = Math.max(0, next - have);
 
-  if (current) current.quantity = next;
-  else if (next > 0) cart.push({ id, quantity: next });
+  if (next <= 0) cart = cart.filter(i => i.id !== id);
+  else if (current) current.quantity = next;
+  else cart.push({ id, quantity: next });
   saveCart(cart);
 
   return { added, capped: have + qty > max };
@@ -177,20 +178,27 @@ async function getToken() {
 
 // Liên kết "Đăng nhập" / "Tài khoản" ở đầu trang
 // Hiện liên kết "Quản trị" nếu tài khoản đang đăng nhập là admin
+let adminCheckToken = null;
 async function setupAdminLink(session) {
-  if (!session) {
+  const removeOld = () => {
     const old = document.getElementById('admin-link');
     if (old) old.remove();
+  };
+  if (!session) {
+    adminCheckToken = null;
+    removeOld();
     return;
   }
   const account = document.getElementById('account-link');
   if (!account) return;
+  if (adminCheckToken === session.access_token) return;
+  adminCheckToken = session.access_token;
 
   try {
     const res = await fetch('/api/admin/me', {
       headers: { Authorization: 'Bearer ' + session.access_token }
     });
-    if (!res.ok) return;
+    if (!res.ok) { removeOld(); return; }
   } catch {
     return;
   }
