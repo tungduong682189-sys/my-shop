@@ -84,7 +84,7 @@ function render(order, items) {
   viewEl.append(head, stack, backRow);
   loadingEl.hidden = true;
   viewEl.hidden = false;
-  document.title = 'Đơn ' + order.code + ' | Cửa hàng Đặng Thới';
+  document.title = 'Đơn ' + order.code + ' | Cửa hàng Mạnh Liệu';
 }
 
 async function init() {
