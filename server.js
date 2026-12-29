@@ -17,9 +17,10 @@ const app = express();
 app.set('trust proxy', 1); // để lấy đúng địa chỉ IP khi chạy sau Render
 const PORT = process.env.PORT || 3000;
 
+const useSsl = process.env.DATABASE_SSL !== 'false' && !/sslmode=disable/i.test(process.env.DATABASE_URL);
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false }
+  ssl: useSsl ? { rejectUnauthorized: false } : false
 });
 
 const supabase = createClient(
